@@ -2,11 +2,16 @@ import { app } from "./app";
 import { env } from "./config/env";
 
 const bootstrap = async () => {
-  await app.listen({ port: env.PORT, host: env.HOST });
-  console.log(`Server running on port ${env.PORT}`);
+  try {
+    const address = await app.listen({ port: env.PORT, host: env.HOST });
+
+    if (env.NODE_ENV !== "production") {
+      app.log.info(`API documentation available at ${address}/docs`);
+    }
+  } catch (error) {
+    app.log.error({ error }, "Failed to start server:");
+    process.exit(1);
+  }
 };
 
-bootstrap().catch((err) => {
-  console.error("Failed to start server:", err);
-  process.exit(1);
-});
+bootstrap();
