@@ -15,7 +15,10 @@
     "typescript": "^5"
   },
   "dependencies": {
+    "@fastify/swagger": "^9.9.5",
+    "@scalar/fastify-api-reference": "^1.86.1",
     "fastify": "^5.12.8",
+    "fastify-type-provider-zod": "^7.0.0",
     "zod": "^4.6.7"
   }
 }
