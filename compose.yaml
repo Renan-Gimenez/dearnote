@@ -1,0 +1,21 @@
+services:
+  dearnote-pg:
+    image: bitnami/postgresql:latest
+    container_name: dearnote-pg
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRESQL_USERNAME: dev
+      POSTGRESQL_PASSWORD: dev
+      POSTGRESQL_DATABASE: dearnote
+    volumes:
+      - dearnote_pg_data:/bitnami/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev -d dearnote"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  dearnote_pg_data:

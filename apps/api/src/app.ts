@@ -1,6 +1,8 @@
 import { fastify } from "fastify";
 import {
   jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 
@@ -29,6 +31,9 @@ export const app = fastify({
     ignoreTrailingSlash: true,
   },
 }).withTypeProvider<ZodTypeProvider>();
+
+app.setValidatorCompiler(validatorCompiler);
+app.setSerializerCompiler(serializerCompiler);
 
 app.register(fastifySwagger, {
   openapi: {
