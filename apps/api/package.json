@@ -8,6 +8,7 @@
     "start": "bun run ./src/server.ts",
     "db:generate": "bunx --bun drizzle-kit generate",
     "db:migrate": "bunx --bun drizzle-kit migrate",
+    "db:push": "bunx --bun drizzle-kit push",
     "db:check": "bunx --bun drizzle-kit check",
     "db:studio": "bunx --bun drizzle-kit studio"
   },
