@@ -4,6 +4,8 @@ const envSchema = z.object({
   PORT: z.coerce.number().default(3333),
   HOST: z.string(),
   DATABASE_URL: z.url(),
+  REDIS_URL: z.url().default("redis://localhost:6379"),
+  WEB_BASE_URL: z.url(),
   NODE_ENV: z.enum(["development", "production", "test"]),
 });
 
