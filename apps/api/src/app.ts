@@ -1,4 +1,5 @@
 import { fastify } from "fastify";
+import { fastifyCors } from "@fastify/cors";
 import {
   jsonSchemaTransform,
   serializerCompiler,
@@ -35,6 +36,13 @@ export const app = fastify({
 app.setValidatorCompiler(validatorCompiler);
 app.setSerializerCompiler(serializerCompiler);
 
+app.register(fastifyCors, {
+  origin: isDevelopment ? true : [env.WEB_BASE_URL],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+  credentials: true,
+});
+
 app.register(fastifySwagger, {
   openapi: {
     info: {
@@ -45,8 +53,23 @@ app.register(fastifySwagger, {
   },
   transform: jsonSchemaTransform,
 });
-app.register(fastifyApiReference, {
-  routePrefix: "/docs",
-});
+
+if (env.NODE_ENV !== "production") {
+  app.register(fastifyApiReference, {
+    routePrefix: "/docs",
+    configuration: {
+      sources: [
+        {
+          title: "DearNote API",
+          url: "/docs/openapi.json",
+        },
+        {
+          title: "Auth",
+          url: "/api/auth/open-api/generate-schema",
+        },
+      ],
+    },
+  });
+}
 
 app.register(appRoutes, { prefix: "/api" });

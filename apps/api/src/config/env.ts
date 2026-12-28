@@ -6,6 +6,8 @@ const envSchema = z.object({
   DATABASE_URL: z.url(),
   REDIS_URL: z.url().default("redis://localhost:6379"),
   WEB_BASE_URL: z.url(),
+  BETTER_AUTH_SECRET: z.string().min(32),
+  BETTER_AUTH_URL: z.url(),
   NODE_ENV: z.enum(["development", "production", "test"]),
 });
 

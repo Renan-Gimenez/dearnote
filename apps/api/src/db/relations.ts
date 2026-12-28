@@ -8,6 +8,14 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.users.id,
       to: r.notes.authorId,
     }),
+    sessions: r.many.sessions({
+      from: r.users.id,
+      to: r.sessions.userId,
+    }),
+    accounts: r.many.accounts({
+      from: r.users.id,
+      to: r.accounts.userId,
+    }),
     sharesGiven: r.many.diaryShare({
       from: r.users.id,
       to: r.diaryShare.ownerId,
@@ -17,6 +25,20 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.users.id,
       to: r.diaryShare.readerId,
       alias: "diary_reader",
+    }),
+  },
+  sessions: {
+    user: r.one.users({
+      from: r.sessions.userId,
+      to: r.users.id,
+      optional: false,
+    }),
+  },
+  accounts: {
+    user: r.one.users({
+      from: r.accounts.userId,
+      to: r.users.id,
+      optional: false,
     }),
   },
   notes: {

@@ -5,8 +5,13 @@ import { and, eq } from "drizzle-orm";
 
 import { db } from "@/db/connection";
 import { diaryShare, users } from "@/db/schema";
+import { requireAuth } from "@/http/hooks/require-auth";
 import { redis } from "@/lib/redis";
 import { env } from "@/config/env";
+
+const errorResponseSchema = z.object({
+  message: z.string(),
+});
 
 const INVITE_TTL_SECONDS = 60 * 10;
 const INVITE_KEY_PREFIX = "invite:";
@@ -31,15 +36,14 @@ const hashInviteToken = (token: string) =>
 const getInviteKey = (tokenHash: string) => `${INVITE_KEY_PREFIX}${tokenHash}`;
 
 export const inviteRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.addHook("preHandler", requireAuth);
+
   app.post(
     "/",
     {
       schema: {
         tags: ["Invites"],
         description: "Create a single-use diary invite",
-        headers: z.object({
-          "x-auth": z.uuidv7(),
-        }),
         body: z.object({
           email: z.email(),
         }),
@@ -49,23 +53,15 @@ export const inviteRoutes: FastifyPluginAsyncZod = async (app) => {
             inviteUrl: z.url(),
             expiresAt: z.date(),
           }),
-          403: z.object({
-            message: z.string(),
-          }),
-          404: z.object({
-            message: z.string(),
-          }),
-          409: z.object({
-            message: z.string(),
-          }),
-          422: z.object({
-            message: z.string(),
-          }),
+          401: errorResponseSchema,
+          403: errorResponseSchema,
+          404: errorResponseSchema,
+          409: errorResponseSchema,
+          422: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { "x-auth": xAuth } = req.headers;
       const { email } = req.body;
 
       const [owner] = await db
@@ -75,7 +71,7 @@ export const inviteRoutes: FastifyPluginAsyncZod = async (app) => {
           name: users.name,
         })
         .from(users)
-        .where(eq(users.id, xAuth))
+        .where(eq(users.id, req.authUser.id))
         .limit(1);
 
       if (!owner) {
@@ -141,7 +137,12 @@ export const inviteRoutes: FastifyPluginAsyncZod = async (app) => {
         createdAt: createdAt.toISOString(),
       };
 
-      await redis.set(key, JSON.stringify(invitePayload), "EX", INVITE_TTL_SECONDS);
+      await redis.set(
+        key,
+        JSON.stringify(invitePayload),
+        "EX",
+        INVITE_TTL_SECONDS,
+      );
 
       const baseUrl = env.WEB_BASE_URL.replace(/\/$/, "");
       const inviteUrl = `${baseUrl}/invites/${token}`;
