@@ -1,13 +1,17 @@
 import { z } from "zod/v4";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import { db } from "@/db/connection";
 import { users } from "@/db/schema/users";
+import { requireAuth } from "@/http/hooks/require-auth";
+import { normalizeSlug, validateSlug } from "@/lib/slug";
 
 const userResponseSchema = z.object({
   id: z.uuidv7(),
   email: z.string(),
+  emailVerified: z.boolean(),
+  image: z.string().nullable(),
   slug: z.string(),
   name: z.string(),
   createdAt: z.date(),
@@ -18,9 +22,9 @@ const errorResponseSchema = z.object({
   message: z.string(),
 });
 
-const getUniqueViolationMessage = (error: unknown): string | null => {
+const isSlugUniqueViolation = (error: unknown): boolean => {
   if (typeof error !== "object" || error === null) {
-    return null;
+    return false;
   }
 
   const cause =
@@ -30,7 +34,7 @@ const getUniqueViolationMessage = (error: unknown): string | null => {
 
   const code = "code" in cause ? cause.code : undefined;
   if (code !== "23505") {
-    return null;
+    return false;
   }
 
   const constraint =
@@ -38,65 +42,30 @@ const getUniqueViolationMessage = (error: unknown): string | null => {
       ? cause.constraint
       : "";
 
-  if (constraint.includes("email")) {
-    return "Email already in use";
-  }
-
-  if (constraint.includes("slug")) {
-    return "Slug already in use";
-  }
-
-  return "Email or slug already in use";
+  return constraint.includes("slug");
 };
 
 export const userRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.addHook("preHandler", requireAuth);
+
   app.get(
-    "/",
+    "/me",
     {
       schema: {
         tags: ["Users"],
-        description: "List all users",
-        response: {
-          200: z.object({
-            data: z.array(userResponseSchema),
-          }),
-        },
-      },
-    },
-    async (req, res) => {
-      const results = await db
-        .select()
-        .from(users)
-        .orderBy(desc(users.createdAt));
-
-      res.send({
-        data: results,
-      });
-    },
-  );
-
-  app.get(
-    "/:id",
-    {
-      schema: {
-        tags: ["Users"],
-        description: "Get a user by ID",
-        params: z.object({
-          id: z.uuidv7(),
-        }),
+        description: "Get the authenticated user profile",
         response: {
           200: userResponseSchema,
+          401: errorResponseSchema,
           404: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { id } = req.params;
-
       const [user] = await db
         .select()
         .from(users)
-        .where(eq(users.id, id))
+        .where(eq(users.id, req.authUser.id))
         .limit(1);
 
       if (!user) {
@@ -109,89 +78,54 @@ export const userRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
-  app.post(
-    "/",
+  app.patch(
+    "/me",
     {
       schema: {
         tags: ["Users"],
-        description: "Create a user",
+        description: "Update the authenticated user profile",
         body: z.object({
-          email: z.email().min(1, "Email is required"),
-          slug: z.string().min(1, "Slug is required"),
-          name: z.string().min(1, "Name is required"),
-        }),
-        response: {
-          200: userResponseSchema,
-          409: errorResponseSchema,
-        },
-      },
-    },
-    async (req, res) => {
-      const { email, slug, name } = req.body;
-
-      const newUser: typeof users.$inferInsert = {
-        email,
-        slug,
-        name,
-      };
-
-      try {
-        const result = await db.insert(users).values(newUser).returning();
-        const insertedUser = result[0];
-
-        if (!insertedUser) {
-          throw new Error("Failed to insert user");
-        }
-
-        res.send(insertedUser);
-      } catch (error) {
-        const message = getUniqueViolationMessage(error);
-        if (message) {
-          return res.status(409).send({ message });
-        }
-
-        throw error;
-      }
-    },
-  );
-
-  app.put(
-    "/:id",
-    {
-      schema: {
-        tags: ["Users"],
-        description: "Update a user",
-        params: z.object({
-          id: z.uuidv7(),
-        }),
-        body: z.object({
-          email: z.email().min(1, "Email cannot be empty").optional(),
-          slug: z.string().min(1, "Slug cannot be empty").optional(),
-          name: z.string().min(1, "Name cannot be empty").optional(),
+          name: z.string().trim().min(1, "Name cannot be empty").optional(),
+          slug: z.string().trim().min(1, "Slug cannot be empty").optional(),
         }),
         response: {
           200: userResponseSchema,
           400: errorResponseSchema,
+          401: errorResponseSchema,
           404: errorResponseSchema,
           409: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { id } = req.params;
-      const { email, slug, name } = req.body;
+      const { name, slug } = req.body;
 
-      if (email === undefined && slug === undefined && name === undefined) {
+      if (name === undefined && slug === undefined) {
         return res.status(400).send({
           message: "At least one field must be provided",
         });
       }
 
+      let normalizedSlug: string | undefined;
+      if (slug !== undefined) {
+        normalizedSlug = normalizeSlug(slug);
+        const validation = validateSlug(normalizedSlug);
+
+        if (!validation.ok) {
+          return res.status(400).send({
+            message: validation.message,
+          });
+        }
+      }
+
       try {
         const [updatedUser] = await db
           .update(users)
-          .set({ email, slug, name })
-          .where(eq(users.id, id))
+          .set({
+            ...(name !== undefined ? { name } : {}),
+            ...(normalizedSlug !== undefined ? { slug: normalizedSlug } : {}),
+          })
+          .where(eq(users.id, req.authUser.id))
           .returning();
 
         if (!updatedUser) {
@@ -202,46 +136,14 @@ export const userRoutes: FastifyPluginAsyncZod = async (app) => {
 
         res.send(updatedUser);
       } catch (error) {
-        const message = getUniqueViolationMessage(error);
-        if (message) {
-          return res.status(409).send({ message });
+        if (isSlugUniqueViolation(error)) {
+          return res.status(409).send({
+            message: "Slug already in use",
+          });
         }
 
         throw error;
       }
-    },
-  );
-
-  app.delete(
-    "/:id",
-    {
-      schema: {
-        tags: ["Users"],
-        description: "Delete a user",
-        params: z.object({
-          id: z.uuidv7(),
-        }),
-        response: {
-          204: z.null(),
-          404: errorResponseSchema,
-        },
-      },
-    },
-    async (req, res) => {
-      const { id } = req.params;
-
-      const [deletedUser] = await db
-        .delete(users)
-        .where(eq(users.id, id))
-        .returning({ id: users.id });
-
-      if (!deletedUser) {
-        return res.status(404).send({
-          message: "User not found",
-        });
-      }
-
-      res.status(204).send(null);
     },
   );
 };

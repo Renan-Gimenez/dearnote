@@ -4,6 +4,11 @@ import { and, desc, eq } from "drizzle-orm";
 
 import { db } from "@/db/connection";
 import { diaryShare, notes, users } from "@/db/schema";
+import { requireAuth } from "@/http/hooks/require-auth";
+
+const errorResponseSchema = z.object({
+  message: z.string(),
+});
 
 const noteResponseSchema = z.object({
   id: z.uuidv7(),
@@ -17,29 +22,27 @@ const noteResponseSchema = z.object({
 });
 
 export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
+  app.addHook("preHandler", requireAuth);
+
   app.get(
     "/",
     {
       schema: {
         tags: ["Notes"],
         description: "List all notes",
-        headers: z.object({
-          "x-auth": z.uuidv7(),
-        }),
         response: {
           200: z.object({
             data: z.array(noteResponseSchema),
           }),
+          401: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { "x-auth": xAuth } = req.headers;
-
       const myNotes = await db
         .select()
         .from(notes)
-        .where(eq(notes.authorId, xAuth))
+        .where(eq(notes.authorId, req.authUser.id))
         .orderBy(desc(notes.createdAt));
 
       res.send({
@@ -54,9 +57,6 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ["Notes"],
         description: "Get user's public notes",
-        headers: z.object({
-          "x-auth": z.uuidv7(),
-        }),
         params: z.object({
           slug: z.string().min(1, "Slug is required"),
         }),
@@ -64,17 +64,13 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
           200: z.object({
             data: z.array(noteResponseSchema),
           }),
-          404: z.object({
-            message: z.string(),
-          }),
-          403: z.object({
-            message: z.string(),
-          }),
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+          403: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { "x-auth": xAuth } = req.headers;
       const { slug } = req.params;
 
       const [result] = await db
@@ -85,7 +81,10 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
         .from(users)
         .leftJoin(
           diaryShare,
-          and(eq(diaryShare.ownerId, users.id), eq(diaryShare.readerId, xAuth)),
+          and(
+            eq(diaryShare.ownerId, users.id),
+            eq(diaryShare.readerId, req.authUser.id),
+          ),
         )
         .where(eq(users.slug, slug))
         .limit(1);
@@ -127,9 +126,6 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ["Notes"],
         description: "Create a note",
-        headers: z.object({
-          "x-auth": z.uuidv7(),
-        }),
         body: z.object({
           title: z
             .string()
@@ -142,15 +138,15 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
         }),
         response: {
           200: noteResponseSchema,
+          401: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { "x-auth": xAuth } = req.headers;
       const { title, content, isPrivate, energyLevel } = req.body;
 
       const newNote: typeof notes.$inferInsert = {
-        authorId: xAuth,
+        authorId: req.authUser.id,
         title,
         content,
         isPrivate,
@@ -174,9 +170,6 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ["Notes"],
         description: "Update a note",
-        headers: z.object({
-          "x-auth": z.uuidv7(),
-        }),
         params: z.object({
           id: z.uuidv7(),
         }),
@@ -192,21 +185,31 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
         }),
         response: {
           200: noteResponseSchema,
-          404: z.object({
-            message: z.string(),
-          }),
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          404: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { "x-auth": xAuth } = req.headers;
       const { id } = req.params;
       const { title, content, isPrivate, energyLevel } = req.body;
+
+      if (
+        title === undefined &&
+        content === undefined &&
+        isPrivate === undefined &&
+        energyLevel === undefined
+      ) {
+        return res.status(400).send({
+          message: "At least one field must be provided",
+        });
+      }
 
       const [updatedNote] = await db
         .update(notes)
         .set({ title, content, isPrivate, energyLevel })
-        .where(and(eq(notes.id, id), eq(notes.authorId, xAuth)))
+        .where(and(eq(notes.id, id), eq(notes.authorId, req.authUser.id)))
         .returning();
 
       if (!updatedNote) {
@@ -225,27 +228,22 @@ export const noteRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ["Notes"],
         description: "Delete a note",
-        headers: z.object({
-          "x-auth": z.uuidv7(),
-        }),
         params: z.object({
           id: z.uuidv7(),
         }),
         response: {
           204: z.null(),
-          404: z.object({
-            message: z.string(),
-          }),
+          401: errorResponseSchema,
+          404: errorResponseSchema,
         },
       },
     },
     async (req, res) => {
-      const { "x-auth": xAuth } = req.headers;
       const { id } = req.params;
 
       const [deletedNote] = await db
         .delete(notes)
-        .where(and(eq(notes.id, id), eq(notes.authorId, xAuth)))
+        .where(and(eq(notes.id, id), eq(notes.authorId, req.authUser.id)))
         .returning({ id: notes.id });
 
       if (!deletedNote) {
