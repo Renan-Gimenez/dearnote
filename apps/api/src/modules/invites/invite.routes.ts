@@ -8,12 +8,15 @@ import { diaryShare, users } from "@/db/schema";
 import { requireAuth } from "@/http/hooks/require-auth";
 import { redis } from "@/lib/redis";
 import { env } from "@/config/env";
+import { sendEmail } from "@/lib/mail";
+import { buildInviteEmailHtml } from "./invite-email.template";
 
 const errorResponseSchema = z.object({
   message: z.string(),
 });
 
-const INVITE_TTL_SECONDS = 60 * 10;
+const INVITE_TTL_MINUTES = 10;
+const INVITE_TTL_SECONDS = 60 * INVITE_TTL_MINUTES;
 const INVITE_KEY_PREFIX = "invite:";
 
 const invitePayloadSchema = z.object({
@@ -58,6 +61,7 @@ export const inviteRoutes: FastifyPluginAsyncZod = async (app) => {
           404: errorResponseSchema,
           409: errorResponseSchema,
           422: errorResponseSchema,
+          502: errorResponseSchema,
         },
       },
     },
@@ -147,11 +151,40 @@ export const inviteRoutes: FastifyPluginAsyncZod = async (app) => {
       const baseUrl = env.WEB_BASE_URL.replace(/\/$/, "");
       const inviteUrl = `${baseUrl}/invites/${token}`;
 
+      let emailId: string | undefined;
+      try {
+        const result = await sendEmail({
+          to: guest.email,
+          subject: `Você foi convidado para ler o diário de ${owner.name}`,
+          html: buildInviteEmailHtml({
+            ownerName: owner.name,
+            inviteUrl,
+            expiresInMinutes: INVITE_TTL_MINUTES,
+          }),
+        });
+        emailId = result.id;
+      } catch (error) {
+        await redis.del(key);
+        app.log.error(
+          {
+            error,
+            inviteId: invitePayload.id,
+            guestEmail: guest.email,
+          },
+          "Failed to send invite email",
+        );
+
+        return res.status(502).send({
+          message: "Failed to send invite email",
+        });
+      }
+
       app.log.debug(
         {
           inviteId: invitePayload.id,
           ownerId: owner.id,
           guestId: guest.id,
+          emailId,
           expiresAt,
         },
         "Invite created",

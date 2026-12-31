@@ -8,6 +8,8 @@ const envSchema = z.object({
   WEB_BASE_URL: z.url(),
   BETTER_AUTH_SECRET: z.string().min(32),
   BETTER_AUTH_URL: z.url(),
+  RESEND_API_KEY: z.string(),
+  EMAIL_FROM: z.email().default("onboarding@resend.dev"),
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
